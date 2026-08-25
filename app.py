@@ -60,9 +60,15 @@ def load_data() -> pd.DataFrame:
         except Exception:
             return float("nan")
 
-    df["bwv_num"]  = df["bwv"].apply(bwv_num)
-    df["year"]     = df["date_composed"].apply(lambda d: int(str(d)[:4]) if d else None)
-    df["city"]     = df["city_composed"].fillna("Unknown")
+    def composition_year(value):
+        """Return a four-digit composition year, or None for missing/malformed values."""
+        text = str(value).strip()
+        prefix = text[:4]
+        return int(prefix) if prefix.isdigit() else None
+
+    df["bwv_num"] = df["bwv"].apply(bwv_num)
+    df["year"] = df["date_composed"].apply(composition_year)
+    df["city"] = df["city_composed"].fillna("Unknown")
     df["mode"]     = df["key"].apply(
         lambda k: "Minor" if k and "minor" in str(k).lower()
         else ("Major" if k and "major" in str(k).lower() else "Modal/Other")
@@ -340,10 +346,7 @@ def _itunes_preview(bwv: str, title: str) -> dict:
 
 
 def _render_apple_preview(bwv: str, title: str):
-    """Render the Apple Music preview block inside the record card."""
-    st.markdown("---")
-    st.markdown("**🎵 Apple Music Preview**")
-
+    """Fetch and render the Apple Music preview selected by the user."""
     with st.spinner("Searching Apple Music…"):
         info = _itunes_preview(bwv, title)
 
@@ -550,8 +553,12 @@ def _render_record_card(row, tracker):
     if row.get("notes"):
         st.info(f"📝 {row['notes']}")
 
-    # Apple Music Preview — auto-loads when BWV is selected
-    _render_apple_preview(str(bwv), str(row.get("title", "")))
+    # Apple Music is opt-in: avoid external requests during normal page loads.
+    st.markdown("---")
+    if st.button("🎵 Load 30-second Apple Music preview", key=f"load_preview_{bwv}"):
+        _render_apple_preview(str(bwv), str(row.get("title", "")))
+    else:
+        st.caption("Load an optional 30-second preview without slowing the record page.")
 
     # Listening tracker inline
     st.markdown("---")
@@ -1532,23 +1539,31 @@ def main():
 
     st.markdown("---")
 
-    tab1, tab2, tab3, tab4, tab5 = st.tabs([
-        "🔍 Search & Detail",
-        "📊 Interactive Charts",
-        "🔀 Pivot Table",
-        "📑 Cross Report",
-        "🎧 Listening Tracker",
-    ])
+    # Streamlit renders every st.tabs block on each rerun. A single-choice
+    # navigator keeps the same sections while building only the active view.
+    section = st.radio(
+        "Explore the catalog",
+        [
+            "🔍 Search & Detail",
+            "📊 Interactive Charts",
+            "🔀 Pivot Table",
+            "📑 Cross Report",
+            "🎧 Listening Tracker",
+        ],
+        horizontal=True,
+        label_visibility="collapsed",
+        key="active_section",
+    )
 
-    with tab1:
+    if section == "🔍 Search & Detail":
         tab_search(filtered_df)
-    with tab2:
+    elif section == "📊 Interactive Charts":
         tab_charts(filtered_df)
-    with tab3:
+    elif section == "🔀 Pivot Table":
         tab_pivot(filtered_df)
-    with tab4:
+    elif section == "📑 Cross Report":
         tab_cross(filtered_df)
-    with tab5:
+    else:
         tab_tracker(filtered_df)
 
     # ── Footer ───────────────────────────────────────────────────────────────
