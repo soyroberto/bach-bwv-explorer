@@ -93,6 +93,50 @@ def load_data() -> pd.DataFrame:
     return df
 
 
+@st.cache_data(show_spinner=False)
+def build_pivot_table(
+    data: pd.DataFrame,
+    row_col: str,
+    col_col: str,
+    value_col: str,
+    aggregation: str,
+) -> pd.DataFrame:
+    """Build a pivot from scalar columns and reuse it for identical filter settings."""
+    if aggregation == "count":
+        return pd.crosstab(data[row_col], data[col_col], margins=True, margins_name="TOTAL")
+    return pd.crosstab(
+        data[row_col],
+        data[col_col],
+        values=data[value_col],
+        aggfunc=aggregation,
+        margins=True,
+        margins_name="TOTAL",
+    ).round(1)
+
+
+@st.cache_data(show_spinner=False)
+def build_cross_table(data: pd.DataFrame, row_col: str, col_col: str) -> pd.DataFrame:
+    """Build and cache a two-dimensional count table for the active scalar columns."""
+    return pd.crosstab(data[row_col], data[col_col], margins=True, margins_name="TOTAL")
+
+
+@st.cache_data(show_spinner=False)
+def build_cross_table_3d(
+    data: pd.DataFrame,
+    first_col: str,
+    second_col: str,
+    column_col: str,
+) -> pd.DataFrame:
+    """Build and cache a three-dimensional count table for the active scalar columns."""
+    return pd.crosstab([data[first_col], data[second_col]], data[column_col])
+
+
+@st.cache_data(show_spinner=False)
+def dataframe_to_csv(data: pd.DataFrame, include_index: bool = False) -> str:
+    """Serialize a scalar display table once for repeat downloads in the same session."""
+    return data.to_csv(index=include_index)
+
+
 def load_tracker() -> dict:
     if TRACKER_PATH.exists():
         with open(TRACKER_PATH, "r", encoding="utf-8") as f:
@@ -293,7 +337,7 @@ def drill_table(df: pd.DataFrame, title: str = ""):
         },
     )
     # CSV download
-    csv = show.to_csv(index=False)
+    csv = dataframe_to_csv(show)
     _drill_table_counter[0] += 1
     st.download_button("📥 Download as CSV", csv, "bwv_selection.csv", "text/csv",
                        key=f"dl_drill_{_drill_table_counter[0]}_{len(df)}",
@@ -469,7 +513,7 @@ def tab_search(df: pd.DataFrame):
         },
     )
 
-    csv = show.to_csv(index=False)
+    csv = dataframe_to_csv(show)
     st.download_button("📥 Download results as CSV", csv, "bwv_search.csv", "text/csv",
                        key=f"dl_search_{len(result)}")
 
@@ -1179,14 +1223,7 @@ def tab_pivot(df: pd.DataFrame):
 
     # Build pivot
     try:
-        if agg_fn == "count":
-            pivot = pd.crosstab(df[row_col], df[col_col], margins=True, margins_name="TOTAL")
-        else:
-            pivot = pd.crosstab(
-                df[row_col], df[col_col],
-                values=df[val_col], aggfunc=agg_fn,
-                margins=True, margins_name="TOTAL"
-            ).round(1)
+        pivot = build_pivot_table(df[[row_col, col_col, val_col]], row_col, col_col, val_col, agg_fn)
     except Exception as e:
         st.error(f"Could not build pivot: {e}")
         return
@@ -1208,7 +1245,7 @@ def tab_pivot(df: pd.DataFrame):
     st.dataframe(styled, use_container_width=True, height=480)
 
     # Download
-    csv = pivot.to_csv()
+    csv = dataframe_to_csv(pivot, include_index=True)
     st.download_button("📥 Download pivot as CSV", csv, "pivot_table.csv", "text/csv",
                        key="dl_pivot")
 
@@ -1262,7 +1299,7 @@ def tab_cross(df: pd.DataFrame):
             st.warning("Select two different dimensions.")
             return
 
-        cross = pd.crosstab(df[d1], df[d2], margins=True, margins_name="TOTAL")
+        cross = build_cross_table(df[[d1, d2]], d1, d2)
         max_cols = 25
         if len(cross.columns) > max_cols:
             top_cols = cross.drop("TOTAL", axis=1).sum().nlargest(max_cols-1).index.tolist()
@@ -1292,7 +1329,7 @@ def tab_cross(df: pd.DataFrame):
                 use_container_width=True, height=400,
             )
 
-        csv = cross.to_csv()
+        csv = dataframe_to_csv(cross, include_index=True)
         st.download_button("📥 Download cross-tab CSV", csv, "cross_report.csv", "text/csv",
                            key="dl_cross2")
 
@@ -1321,7 +1358,7 @@ def tab_cross(df: pd.DataFrame):
             return
 
         try:
-            cross3 = pd.crosstab([df[d1], df[d2]], df[d3])
+            cross3 = build_cross_table_3d(df[[d1, d2, d3]], d1, d2, d3)
             max_cols = 20
             if len(cross3.columns) > max_cols:
                 top_cols = cross3.sum().nlargest(max_cols).index.tolist()
@@ -1341,7 +1378,7 @@ def tab_cross(df: pd.DataFrame):
                     use_container_width=True, height=480,
                 )
 
-            csv = cross3.to_csv()
+            csv = dataframe_to_csv(cross3, include_index=True)
             st.download_button("📥 Download 3-dim CSV", csv, "cross3_report.csv", "text/csv",
                                key="dl_cross3")
 

@@ -46,7 +46,23 @@ streamlit run app.py --server.port 8888 --server.address 0.0.0.0
 
 ---
 
-## 4. App Features
+## 4. Performance Check
+
+Run the automated Streamlit performance check after significant UI, data, or caching changes:
+
+```bash
+python3 tests/performance_check.py --sections
+```
+
+The command reports the initial render time and the render time of each navigable section, then exits with a non-zero status if Streamlit raises an exception. To enforce a startup budget in CI, add a threshold:
+
+```bash
+python3 tests/performance_check.py --max-initial-seconds 5.0 --sections --json
+```
+
+---
+
+## 5. App Features
 
 The app has five tabs, each serving a distinct purpose.
 
@@ -110,7 +126,7 @@ A personal progress dashboard for your Bach listening journey.
 
 ---
 
-## 5. Sidebar Filters
+## 6. Sidebar Filters
 
 All filters in the left sidebar apply instantly across all five tabs.
 
@@ -128,7 +144,7 @@ All filters in the left sidebar apply instantly across all five tabs.
 
 ---
 
-## 6. Listening Data Persistence
+## 7. Listening Data Persistence
 
 Your listening data (listened status, ratings, and notes) is saved automatically to `listening_tracker.json` in the same directory as the app whenever you click **Save** on a work's detail panel or use the bulk-mark buttons.
 
@@ -136,7 +152,7 @@ This file persists between sessions. You can back it up, share it, or export it 
 
 ---
 
-## 7. Tips for Deep Analysis
+## 8. Tips for Deep Analysis
 
 - **Combine filters with the Pivot Explorer**: For example, filter to "Leipzig" in the sidebar, then open the Pivot tab and set Row = Genre, Column = Decade to see how Bach's output evolved during his Leipzig years.
 - **Instrument timeline**: Select "Harpsichord" in the Instruments tab to see the exact years Bach was writing keyboard concertos vs. solo suites.
