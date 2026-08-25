@@ -12,8 +12,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from time import perf_counter
+from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
@@ -27,6 +29,16 @@ SECTIONS = [
     "📑 Cross Report",
     "🎧 Listening Tracker",
 ]
+
+
+class EmptyMusicResponse:
+    """Minimal response used to keep CI performance checks independent of iTunes latency."""
+
+    status_code = 200
+
+    @staticmethod
+    def json() -> dict:
+        return {"results": []}
 
 
 def measure_run(app: AppTest, timeout: int) -> dict[str, float | int]:
@@ -52,18 +64,29 @@ def parse_args() -> argparse.Namespace:
         help="Fail if the first render exceeds this duration.",
     )
     parser.add_argument("--timeout", type=int, default=90, help="Maximum seconds per Streamlit run.")
+    parser.add_argument(
+        "--skip-external-preview",
+        action="store_true",
+        help="Stub Apple Music requests for deterministic local and CI measurements.",
+    )
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
-    app = AppTest.from_file(str(APP_PATH))
-    report: dict[str, dict[str, float | int]] = {"initial": measure_run(app, args.timeout)}
+    request_context = (
+        patch("requests.get", return_value=EmptyMusicResponse())
+        if args.skip_external_preview
+        else nullcontext()
+    )
+    with request_context:
+        app = AppTest.from_file(str(APP_PATH))
+        report: dict[str, dict[str, float | int]] = {"initial": measure_run(app, args.timeout)}
 
-    if args.sections:
-        for section in SECTIONS:
-            app.radio[0].set_value(section)
-            report[section] = measure_run(app, args.timeout)
+        if args.sections:
+            for section in SECTIONS:
+                app.radio[0].set_value(section)
+                report[section] = measure_run(app, args.timeout)
 
     failures: list[str] = []
     for name, metrics in report.items():

@@ -58,6 +58,9 @@ The command reports the initial render time and the render time of each navigabl
 
 ```bash
 python3 tests/performance_check.py --max-initial-seconds 5.0 --sections --json
+
+# Deterministic mode for CI: omit Apple Music network latency
+python3 tests/performance_check.py --max-initial-seconds 12.0 --sections --skip-external-preview --json
 ```
 
 ---

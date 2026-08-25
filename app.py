@@ -137,6 +137,34 @@ def dataframe_to_csv(data: pd.DataFrame, include_index: bool = False) -> str:
     return data.to_csv(index=include_index)
 
 
+@st.cache_data(show_spinner=False)
+def build_group_counts(data: pd.DataFrame, group_cols: tuple[str, ...]) -> pd.DataFrame:
+    """Aggregate scalar columns for charts and reuse the result for matching controls."""
+    return data.groupby(list(group_cols)).size().reset_index(name="count")
+
+
+@st.cache_data(show_spinner=False)
+def build_value_counts(data: pd.DataFrame, column: str, top_n: int) -> pd.DataFrame:
+    """Return the highest-frequency scalar values for chart axes and selectors."""
+    counts = data[column].value_counts().head(top_n).reset_index()
+    counts.columns = [column, "count"]
+    return counts
+
+
+@st.cache_data(show_spinner=False)
+def build_heatmap_table(
+    data: pd.DataFrame,
+    row_col: str,
+    col_col: str,
+    top_n: int = 20,
+) -> pd.DataFrame:
+    """Build a bounded heatmap matrix for matching scalar dimensions."""
+    pivot = pd.crosstab(data[row_col], data[col_col])
+    top_rows = pivot.sum(axis=1).nlargest(top_n).index
+    top_cols = pivot.sum(axis=0).nlargest(top_n).index
+    return pivot.loc[top_rows, top_cols]
+
+
 def load_tracker() -> dict:
     if TRACKER_PATH.exists():
         with open(TRACKER_PATH, "r", encoding="utf-8") as f:
@@ -597,12 +625,10 @@ def _render_record_card(row, tracker):
     if row.get("notes"):
         st.info(f"📝 {row['notes']}")
 
-    # Apple Music is opt-in: avoid external requests during normal page loads.
+    # Apple Music Preview — loads automatically for the selected work.
     st.markdown("---")
-    if st.button("🎵 Load 30-second Apple Music preview", key=f"load_preview_{bwv}"):
-        _render_apple_preview(str(bwv), str(row.get("title", "")))
-    else:
-        st.caption("Load an optional 30-second preview without slowing the record page.")
+    st.markdown("**🎵 Apple Music Preview**")
+    _render_apple_preview(str(bwv), str(row.get("title", "")))
 
     # Listening tracker inline
     st.markdown("---")
@@ -650,7 +676,7 @@ def tab_charts(df: pd.DataFrame):
     # ── TIMELINE
     if chart_type == "Timeline (Year × City)":
         sub = df.dropna(subset=["year"]).copy()
-        yearly = sub.groupby(["year", "city"]).size().reset_index(name="count")
+        yearly = build_group_counts(sub[["year", "city"]], ("year", "city"))
         fig = px.bar(
             yearly, x="year", y="count", color="city",
             color_discrete_map=CITY_COLORS,
@@ -701,10 +727,7 @@ def tab_charts(df: pd.DataFrame):
             st.warning("Select two different dimensions.")
             return
 
-        pivot = pd.crosstab(df[row_col], df[col_col])
-        top_r = pivot.sum(axis=1).nlargest(20).index
-        top_c = pivot.sum(axis=0).nlargest(20).index
-        pivot = pivot.loc[top_r, top_c]
+        pivot = build_heatmap_table(df[[row_col, col_col]], row_col, col_col)
 
         fig = px.imshow(
             pivot, text_auto=True, color_continuous_scale="YlOrRd",
@@ -815,12 +838,11 @@ def tab_charts(df: pd.DataFrame):
         top_n  = bc3.slider("Top N", 5, 40, 20)
 
         x_col = DIM[x_lbl]
-        counts = df[x_col].value_counts().head(top_n).reset_index()
-        counts.columns = [x_col, "count"]
+        counts = build_value_counts(df[[x_col]], x_col, top_n)
 
         if clr_lbl != "None":
             clr_col = DIM[clr_lbl]
-            agg = df.groupby([x_col, clr_col]).size().reset_index(name="count")
+            agg = build_group_counts(df[[x_col, clr_col]], (x_col, clr_col))
             top_x = counts[x_col].tolist()
             agg = agg[agg[x_col].isin(top_x)]
             fig = px.bar(agg, x=x_col, y="count", color=clr_col,
@@ -889,9 +911,10 @@ def tab_charts(df: pd.DataFrame):
         dim_col = DIM[dim_lbl]
 
         sub = df.dropna(subset=["year"]).copy()
-        top_cats = sub[dim_col].value_counts().head(top_n).index.tolist()
+        top_counts = build_value_counts(sub[[dim_col]], dim_col, top_n)
+        top_cats = top_counts[dim_col].tolist()
         sub2 = sub[sub[dim_col].isin(top_cats)]
-        yearly = sub2.groupby(["year", dim_col]).size().reset_index(name="count")
+        yearly = build_group_counts(sub2[["year", dim_col]], ("year", dim_col))
 
         fig = px.line(
             yearly, x="year", y="count", color=dim_col,
@@ -999,7 +1022,7 @@ def _render_bio_timeline(df: pd.DataFrame):
 
     sub = df.dropna(subset=["year"]).copy()
     sub["year"] = sub["year"].astype(int)
-    yearly = sub.groupby("year").size().reset_index(name="count")
+    yearly = build_group_counts(sub[["year"]], ("year",))
 
     fig = go.Figure()
 
