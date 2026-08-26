@@ -335,7 +335,12 @@ def apply_drilldown(df: pd.DataFrame) -> pd.DataFrame:
 
 _drill_table_counter = [0]
 
-def drill_table(df: pd.DataFrame, title: str = ""):
+def drill_table(
+    df: pd.DataFrame,
+    title: str = "",
+    apple_preview_key: str | None = None,
+):
+    """Render a drill-down table and optionally a preview for a selected work."""
     tracker = st.session_state["tracker"]
     listened = {k for k, v in tracker.items() if v.get("listened")}
     d = df.copy()
@@ -370,6 +375,20 @@ def drill_table(df: pd.DataFrame, title: str = ""):
     st.download_button("📥 Download as CSV", csv, "bwv_selection.csv", "text/csv",
                        key=f"dl_drill_{_drill_table_counter[0]}_{len(df)}",
                        use_container_width=True)
+
+    if apple_preview_key and not d.empty:
+        preview_works = d.drop_duplicates(subset="bwv")
+        preview_titles = preview_works.set_index("bwv")["title"].to_dict()
+        st.markdown("---")
+        st.markdown("### 🎵 Apple Music Preview")
+        selected_bwv = st.selectbox(
+            "Select a work to preview",
+            options=preview_works["bwv"].tolist(),
+            format_func=lambda bwv: f"BWV {bwv} — {preview_titles.get(bwv, '')}",
+            key=f"apple_preview_{apple_preview_key}",
+        )
+        selected_work = preview_works[preview_works["bwv"] == selected_bwv].iloc[0]
+        _render_apple_preview(str(selected_bwv), str(selected_work.get("title", "")))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -711,7 +730,7 @@ def tab_charts(df: pd.DataFrame):
 
         drill = apply_drilldown(df)
         lbl = f"Year = {st.session_state.drill_year}" if st.session_state.drill_year else "All years"
-        drill_table(drill, lbl)
+        drill_table(drill, lbl, apple_preview_key="charts_timeline")
 
     # ── HEATMAP
     elif chart_type == "Heatmap (any 2 dims)":
@@ -751,7 +770,7 @@ def tab_charts(df: pd.DataFrame):
             drill = drill[drill[row_col] == sel_r]
         if sel_c != "— all —":
             drill = drill[drill[col_col] == sel_c]
-        drill_table(drill, f"{row_lbl}={sel_r} × {col_lbl}={sel_c}")
+        drill_table(drill, f"{row_lbl}={sel_r} × {col_lbl}={sel_c}", apple_preview_key="charts_heatmap")
 
     # ── SCATTER
     elif chart_type == "Scatter (Year vs Duration)":
@@ -784,14 +803,14 @@ def tab_charts(df: pd.DataFrame):
 
         if selected_bwvs:
             drill = df[df["bwv"].isin(selected_bwvs)]
-            drill_table(drill, f"Selected {len(drill)} works")
+            drill_table(drill, f"Selected {len(drill)} works", apple_preview_key="charts_scatter")
         else:
             # Year range selector
             st.markdown("**Or select a year range to filter:**")
             yr_min, yr_max = int(sub["year"].min()), int(sub["year"].max())
             yr_sel = st.slider("Year range for drill-down", yr_min, yr_max, (yr_min, yr_max))
             drill = sub[(sub["year"] >= yr_sel[0]) & (sub["year"] <= yr_sel[1])]
-            drill_table(drill, f"Year {yr_sel[0]}–{yr_sel[1]}")
+            drill_table(drill, f"Year {yr_sel[0]}–{yr_sel[1]}", apple_preview_key="charts_scatter")
 
     # ── SUNBURST
     elif chart_type == "Sunburst (City → Mode → Key)":
@@ -825,7 +844,7 @@ def tab_charts(df: pd.DataFrame):
         drill = df.copy()
         for dim, val in filters_drill.items():
             drill = drill[drill[dim] == val]
-        drill_table(drill, " × ".join(f"{k}={v}" for k, v in filters_drill.items()) or "All works")
+        drill_table(drill, " × ".join(f"{k}={v}" for k, v in filters_drill.items()) or "All works", apple_preview_key="charts_hierarchy")
 
     # ── BAR CHART
     elif chart_type == "Bar Chart (any dimension)":
@@ -866,7 +885,7 @@ def tab_charts(df: pd.DataFrame):
         all_vals = ["— all —"] + sorted(df[x_col].dropna().unique().tolist(), key=str)
         sel_val = st.selectbox(f"Select {x_lbl}", all_vals)
         drill = df if sel_val == "— all —" else df[df[x_col] == sel_val]
-        drill_table(drill, f"{x_lbl} = {sel_val}")
+        drill_table(drill, f"{x_lbl} = {sel_val}", apple_preview_key="charts_bar")
 
     # ── TREEMAP
     elif chart_type == "Treemap (City → Genre)":
@@ -899,7 +918,7 @@ def tab_charts(df: pd.DataFrame):
         drill = df.copy()
         for dim, val in filters_drill.items():
             drill = drill[drill[dim] == val]
-        drill_table(drill, " × ".join(f"{k}={v}" for k, v in filters_drill.items()) or "All works")
+        drill_table(drill, " × ".join(f"{k}={v}" for k, v in filters_drill.items()) or "All works", apple_preview_key="charts_hierarchy")
 
     # ── LINE CHART
     elif chart_type == "Line (Yearly output by dimension)":
@@ -938,7 +957,7 @@ def tab_charts(df: pd.DataFrame):
             drill = drill[drill["year"] == int(sel_yr)]
         if sel_cat != "— all —":
             drill = drill[drill[dim_col] == sel_cat]
-        drill_table(drill, f"Year={sel_yr} × {dim_lbl}={sel_cat}")
+        drill_table(drill, f"Year={sel_yr} × {dim_lbl}={sel_cat}", apple_preview_key="charts_line")
 
 
     # ── BIOGRAPHICAL TIMELINE
@@ -1198,9 +1217,9 @@ def _render_bio_timeline(df: pd.DataFrame):
                 events_that_year.append(f"👶 {c[1]} born {c[4]}, {survived}")
         if events_that_year:
             st.info("**Life events in " + str(sel_yr) + ":**\n" + "\n".join(events_that_year))
-        drill_table(drill, f"Year = {sel_yr}")
+        drill_table(drill, f"Year = {sel_yr}", apple_preview_key="charts_biography")
     else:
-        drill_table(sub, "All works")
+        drill_table(sub, "All works", apple_preview_key="charts_biography")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1286,7 +1305,7 @@ def tab_pivot(df: pd.DataFrame):
         drill = drill[drill[row_col] == sel_r]
     if sel_c != "— all —":
         drill = drill[drill[col_col] == sel_c]
-    drill_table(drill, f"{row_lbl}={sel_r} × {col_lbl}={sel_c}")
+    drill_table(drill, f"{row_lbl}={sel_r} × {col_lbl}={sel_c}", apple_preview_key="pivot")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1367,7 +1386,7 @@ def tab_cross(df: pd.DataFrame):
             drill = drill[drill[d1] == v1]
         if v2 != "— all —":
             drill = drill[drill[d2] == v2]
-        drill_table(drill, f"{d1_lbl}={v1} × {d2_lbl}={v2}")
+        drill_table(drill, f"{d1_lbl}={v1} × {d2_lbl}={v2}", apple_preview_key="cross_2d")
 
     else:  # 3 Dimensions
         cc1, cc2, cc3 = st.columns(3)
@@ -1420,7 +1439,7 @@ def tab_cross(df: pd.DataFrame):
         if v1 != "— all —": drill = drill[drill[d1] == v1]
         if v2 != "— all —": drill = drill[drill[d2] == v2]
         if v3 != "— all —": drill = drill[drill[d3] == v3]
-        drill_table(drill, f"{d1_lbl}={v1} × {d2_lbl}={v2} × {d3_lbl}={v3}")
+        drill_table(drill, f"{d1_lbl}={v1} × {d2_lbl}={v2} × {d3_lbl}={v3}", apple_preview_key="cross_3d")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
