@@ -29,11 +29,162 @@ st.set_page_config(
     page_title="Bach BWV Explorer",
     page_icon="🎼",
     layout="wide",
-    initial_sidebar_state="expanded",
+    # The filters remain available from the menu, without occupying an iPhone viewport.
+    initial_sidebar_state="collapsed",
 )
 
 DATA_PATH    = Path(__file__).parent / "bach_bwv_catalog.json"
 TRACKER_PATH = Path(__file__).parent / "listening_tracker.json"
+
+
+def inject_mobile_styles():
+    """Apply narrow-screen, touch, and Safari-safe presentation rules.
+
+    Streamlit serves the same Python layout to every device.  These CSS rules preserve
+    the desktop dashboard while letting columns wrap, controls remain tappable, and
+    dense data views scroll safely on phones.
+    """
+    st.markdown(
+        """
+        <style>
+        /* Baseline: avoid width leaks from charts, tables, or long labels. */
+        html, body, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
+            overflow-x: hidden;
+        }
+        [data-testid="stDataFrame"], [data-testid="stPlotlyChart"],
+        [data-testid="stAudio"], [data-testid="stImage"] {
+            max-width: 100%;
+        }
+
+        @media screen and (max-width: 640px) {
+            /* Respect iPhone safe areas and use the full narrow viewport. */
+            [data-testid="stMain"] {
+                /* Never let a focused tab scroll the entire page sideways. */
+                overflow-x: hidden !important;
+                overflow-x: clip !important;
+                overscroll-behavior-x: none;
+            }
+            [data-testid="stMainBlockContainer"] {
+                /* Leave a safe gutter for Streamlit's collapsed sidebar trigger. */
+                width: calc(100% - 2.5rem);
+                max-width: calc(100% - 2.5rem);
+                margin-left: 2.5rem;
+                margin-right: 0;
+                padding: 0.8rem 0.75rem calc(1.5rem + env(safe-area-inset-bottom));
+            }
+            [data-testid="stSidebar"] {
+                min-width: min(86vw, 22rem) !important;
+                max-width: 86vw !important;
+            }
+            /* Streamlit translates a collapsed sidebar off-canvas but leaves a
+               narrow edge visible; hide its content until the user opens it. */
+            [data-testid="stSidebar"][aria-expanded="false"] [data-testid="stSidebarContent"] {
+                visibility: hidden;
+                pointer-events: none;
+            }
+            [data-testid="stSidebarContent"] {
+                padding-bottom: calc(1.25rem + env(safe-area-inset-bottom));
+            }
+
+            /* Prevent iOS Safari's automatic zoom on focussed form controls. */
+            input, textarea, select, button,
+            [data-baseweb="select"] input,
+            [data-testid="stTextInput"] input {
+                font-size: 16px !important;
+            }
+            button, [role="button"] {
+                min-height: 44px;
+            }
+
+            /* Columns become two-up cards rather than narrow desktop slivers. */
+            [data-testid="stHorizontalBlock"] {
+                flex-wrap: wrap !important;
+                gap: 0.65rem !important;
+            }
+            [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+                flex: 1 1 calc(50% - 0.65rem) !important;
+                min-width: calc(50% - 0.65rem) !important;
+            }
+            [data-testid="stMetric"] {
+                padding: 0.15rem 0 !important;
+            }
+            [data-testid="stMetricLabel"] {
+                font-size: 0.76rem !important;
+            }
+            [data-testid="stMetricValue"] {
+                font-size: 1.35rem !important;
+            }
+
+            /* The section navigator remains a one-line, touch-scrollable strip. */
+            [data-testid="stRadio"],
+            [data-testid="stRadio"] > div {
+                width: 100% !important;
+                max-width: 100% !important;
+                min-width: 0 !important;
+                overflow: hidden !important;
+            }
+            div[role="radiogroup"] {
+                display: flex !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                min-width: 0 !important;
+                box-sizing: border-box !important;
+                flex-wrap: nowrap !important;
+                overflow-x: auto !important;
+                gap: 0.4rem !important;
+                padding: 0.15rem 0 0.6rem !important;
+                -webkit-overflow-scrolling: touch;
+                scrollbar-width: thin;
+            }
+            div[role="radiogroup"] > label {
+                flex: 0 0 auto !important;
+                white-space: nowrap !important;
+                min-height: 42px;
+                padding: 0.35rem 0.1rem;
+            }
+
+            /* Tables retain all analytical detail but scroll horizontally by touch. */
+            [data-testid="stDataFrame"] {
+                overflow-x: auto !important;
+                -webkit-overflow-scrolling: touch;
+                border-radius: 0.5rem;
+            }
+            [data-testid="stDataFrame"] [role="grid"] {
+                min-width: 620px;
+            }
+
+            /* Charts and their tooltips must stay within a narrow browser viewport. */
+            [data-testid="stPlotlyChart"] {
+                overflow: hidden !important;
+            }
+            [data-testid="stPlotlyChart"] .svg-container,
+            [data-testid="stPlotlyChart"] .plot-container {
+                max-width: 100% !important;
+            }
+            [data-testid="stPlotlyChart"] .hoverlayer {
+                max-width: 94vw !important;
+            }
+
+            /* Record detail: compact album art, full-width audio, readable titles. */
+            [data-testid="stAudio"] audio {
+                width: 100% !important;
+            }
+            [data-testid="stImage"] img {
+                max-width: 100% !important;
+                height: auto !important;
+            }
+            h1 { font-size: 1.75rem !important; }
+            h2 { font-size: 1.4rem !important; }
+            h3 { font-size: 1.18rem !important; }
+            .stMarkdown p, [data-testid="stCaptionContainer"] {
+                overflow-wrap: anywhere;
+            }
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
 
 CITY_COLORS = {
     "Arnstadt":   "#4e79a7",
@@ -1585,6 +1736,7 @@ def tab_tracker(df: pd.DataFrame):
 # ─────────────────────────────────────────────────────────────────────────────
 
 def main():
+    inject_mobile_styles()
     init_state()
 
     df = load_data()
@@ -1618,18 +1770,25 @@ def main():
 
     st.markdown("---")
 
-    # Streamlit renders every st.tabs block on each rerun. A single-choice
-    # navigator keeps the same sections while building only the active view.
-    section = st.radio(
+    # A single compact navigator is more robust than a horizontal tab strip on
+    # iPhone Safari, while still keeping desktop navigation immediate and clear.
+    sections = [
+        "🔍 Search & Detail",
+        "📊 Interactive Charts",
+        "🔀 Pivot Table",
+        "📑 Cross Report",
+        "🎧 Listening Tracker",
+    ]
+    section_aliases = {
+        "search": sections[0], "charts": sections[1], "pivot": sections[2],
+        "cross": sections[3], "tracker": sections[4],
+    }
+    requested_section = section_aliases.get(str(st.query_params.get("section", "")).lower())
+    initial_section = sections.index(requested_section) if requested_section in sections else 0
+    section = st.selectbox(
         "Explore the catalog",
-        [
-            "🔍 Search & Detail",
-            "📊 Interactive Charts",
-            "🔀 Pivot Table",
-            "📑 Cross Report",
-            "🎧 Listening Tracker",
-        ],
-        horizontal=True,
+        sections,
+        index=initial_section,
         label_visibility="collapsed",
         key="active_section",
     )

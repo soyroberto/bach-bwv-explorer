@@ -24,7 +24,9 @@ def has_preview_selector(app: AppTest) -> bool:
 
 
 def select_section(app: AppTest, section: str) -> None:
-    app.radio[0].set_value(section)
+    # The compact selectbox replaces the former horizontal radio navigator.
+    navigator = next(widget for widget in app.selectbox if widget.label == "Explore the catalog")
+    navigator.set_value(section)
     app.run(timeout=90)
     assert not app.exception, f"Unexpected Streamlit error in {section}: {app.exception}"
 
