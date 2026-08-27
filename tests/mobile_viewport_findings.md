@@ -51,3 +51,13 @@ The revised Search & Detail interface was rendered at 390 × 844 CSS pixels afte
 ## Exact BWV and Apple preview verification
 
 After the cache-version invalidation and source reload, the rendered Search & Detail interface was tested with `BWV 18` in All fields mode. It returned exactly one work—BWV 18, Gleichwie der Regen und Schnee vom Himmel fällt—rather than the earlier 22 substring matches such as BWV 118 and BWV 180. The preview card showed the exact labeled recording `Gleichwie der Regen und Schnee vom Himmel fällt, BWV 18: Sinfonia` and displayed the badge `Exact BWV match · BWV 18`; it no longer displayed the unrelated Goldberg Variations, BWV 988.
+
+The refreshed local interface subsequently returned one BWV 18 record on a repeated search and displayed the in-session cache indicator without altering that exact result. Its validated Apple preview source reached media readyState 4 and playback advanced from 0.000 s to 1.154 s during the browser check. This confirms that the strict-match card remains playable and that cache reuse does not restore the pre-fix incorrect match set.
+
+## Public beta deployment check
+
+At 07:53 UTC-equivalent sandbox time, the public beta URL loaded successfully but still displayed the pre-update Search & Detail interface rather than the submitted mobile form and compact default result list. This indicates that Streamlit Community Cloud had not yet applied the latest branch commit or that its deployment configuration requires confirmation. The local beta and committed branch contain the validated update.
+
+A hard refresh of the public beta after the branch update initially displayed Streamlit's loading screen without an application error. This is consistent with an in-progress container restart; deployment verification remains pending until the app finishes loading.
+
+The Streamlit Community Cloud dashboard is not authenticated in this browser session, so the beta app’s configured GitHub branch cannot be inspected or corrected automatically. The public beta currently appears to serve a pre-update version despite the GitHub beta branch being confirmed at commit 4723b22963dc5812b62a77e6d7fe17dc5829d53b.
