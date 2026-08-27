@@ -10,8 +10,11 @@ Full multi-dimensional analysis tool:
   • Listening Tracker: progress, ratings, notes, export
 """
 
+import hashlib
 import json
 import os
+import re
+import time
 from pathlib import Path
 
 import requests
@@ -29,11 +32,166 @@ st.set_page_config(
     page_title="Bach BWV Explorer",
     page_icon="🎼",
     layout="wide",
-    initial_sidebar_state="expanded",
+    # The filters remain available from the menu, without occupying an iPhone viewport.
+    initial_sidebar_state="collapsed",
 )
 
 DATA_PATH    = Path(__file__).parent / "bach_bwv_catalog.json"
 TRACKER_PATH = Path(__file__).parent / "listening_tracker.json"
+# Bump when search semantics or the source catalog changes, invalidating stale session results.
+CATALOG_VERSION = "2026-08-bwv-v2-exact-search"
+SEARCH_CACHE_TTL_SECONDS = 30 * 60
+SEARCH_CACHE_MAX_ENTRIES = 50
+
+
+def inject_mobile_styles():
+    """Apply narrow-screen, touch, and Safari-safe presentation rules.
+
+    Streamlit serves the same Python layout to every device.  These CSS rules preserve
+    the desktop dashboard while letting columns wrap, controls remain tappable, and
+    dense data views scroll safely on phones.
+    """
+    st.markdown(
+        """
+        <style>
+        /* Baseline: avoid width leaks from charts, tables, or long labels. */
+        html, body, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
+            overflow-x: hidden;
+        }
+        [data-testid="stDataFrame"], [data-testid="stPlotlyChart"],
+        [data-testid="stAudio"], [data-testid="stImage"] {
+            max-width: 100%;
+        }
+
+        @media screen and (max-width: 640px) {
+            /* Respect iPhone safe areas and use the full narrow viewport. */
+            [data-testid="stMain"] {
+                /* Never let a focused tab scroll the entire page sideways. */
+                overflow-x: hidden !important;
+                overflow-x: clip !important;
+                overscroll-behavior-x: none;
+            }
+            [data-testid="stMainBlockContainer"] {
+                /* Leave a safe gutter for Streamlit's collapsed sidebar trigger. */
+                width: calc(100% - 2.5rem);
+                max-width: calc(100% - 2.5rem);
+                margin-left: 2.5rem;
+                margin-right: 0;
+                padding: 0.8rem 0.75rem calc(1.5rem + env(safe-area-inset-bottom));
+            }
+            [data-testid="stSidebar"] {
+                min-width: min(86vw, 22rem) !important;
+                max-width: 86vw !important;
+            }
+            /* Streamlit translates a collapsed sidebar off-canvas but leaves a
+               narrow edge visible; hide its content until the user opens it. */
+            [data-testid="stSidebar"][aria-expanded="false"] [data-testid="stSidebarContent"] {
+                visibility: hidden;
+                pointer-events: none;
+            }
+            [data-testid="stSidebarContent"] {
+                padding-bottom: calc(1.25rem + env(safe-area-inset-bottom));
+            }
+
+            /* Prevent iOS Safari's automatic zoom on focussed form controls. */
+            input, textarea, select, button,
+            [data-baseweb="select"] input,
+            [data-testid="stTextInput"] input {
+                font-size: 16px !important;
+            }
+            button, [role="button"] {
+                min-height: 44px;
+            }
+
+            /* Columns become two-up cards rather than narrow desktop slivers. */
+            [data-testid="stHorizontalBlock"] {
+                flex-wrap: wrap !important;
+                gap: 0.65rem !important;
+            }
+            [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+                flex: 1 1 calc(50% - 0.65rem) !important;
+                min-width: calc(50% - 0.65rem) !important;
+            }
+            [data-testid="stMetric"] {
+                padding: 0.15rem 0 !important;
+            }
+            [data-testid="stMetricLabel"] {
+                font-size: 0.76rem !important;
+            }
+            [data-testid="stMetricValue"] {
+                font-size: 1.35rem !important;
+            }
+
+            /* The section navigator remains a one-line, touch-scrollable strip. */
+            [data-testid="stRadio"],
+            [data-testid="stRadio"] > div {
+                width: 100% !important;
+                max-width: 100% !important;
+                min-width: 0 !important;
+                overflow: hidden !important;
+            }
+            div[role="radiogroup"] {
+                display: flex !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                min-width: 0 !important;
+                box-sizing: border-box !important;
+                flex-wrap: nowrap !important;
+                overflow-x: auto !important;
+                gap: 0.4rem !important;
+                padding: 0.15rem 0 0.6rem !important;
+                -webkit-overflow-scrolling: touch;
+                scrollbar-width: thin;
+            }
+            div[role="radiogroup"] > label {
+                flex: 0 0 auto !important;
+                white-space: nowrap !important;
+                min-height: 42px;
+                padding: 0.35rem 0.1rem;
+            }
+
+            /* Tables retain all analytical detail but scroll horizontally by touch. */
+            [data-testid="stDataFrame"] {
+                overflow-x: auto !important;
+                -webkit-overflow-scrolling: touch;
+                border-radius: 0.5rem;
+            }
+            [data-testid="stDataFrame"] [role="grid"] {
+                min-width: 620px;
+            }
+
+            /* Charts and their tooltips must stay within a narrow browser viewport. */
+            [data-testid="stPlotlyChart"] {
+                overflow: hidden !important;
+            }
+            [data-testid="stPlotlyChart"] .svg-container,
+            [data-testid="stPlotlyChart"] .plot-container {
+                max-width: 100% !important;
+            }
+            [data-testid="stPlotlyChart"] .hoverlayer {
+                max-width: 94vw !important;
+            }
+
+            /* Record detail: compact album art, full-width audio, readable titles. */
+            [data-testid="stAudio"] audio {
+                width: 100% !important;
+            }
+            [data-testid="stImage"] img {
+                max-width: 100% !important;
+                height: auto !important;
+            }
+            h1 { font-size: 1.75rem !important; }
+            h2 { font-size: 1.4rem !important; }
+            h3 { font-size: 1.18rem !important; }
+            .stMarkdown p, [data-testid="stCaptionContainer"] {
+                overflow-wrap: anywhere;
+            }
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
 
 CITY_COLORS = {
     "Arnstadt":   "#4e79a7",
@@ -191,10 +349,71 @@ def init_state():
         "drill_key":        None,
         "drill_mode":       None,
         "active_bwv":       None,
+        "search_result_cache": {},
     }
     for k, v in defaults.items():
         if k not in st.session_state:
             st.session_state[k] = v
+
+
+def _search_cache_key(
+    data: pd.DataFrame,
+    search: str,
+    search_field: str,
+    sort_col: str,
+) -> str:
+    """Build a stable session-cache key for a specific visible catalog subset."""
+    visible_bwv_fingerprint = hashlib.sha256(
+        "\x1f".join(data["bwv"].astype(str).tolist()).encode("utf-8")
+    ).hexdigest()[:16]
+    payload = "|".join([
+        CATALOG_VERSION,
+        str(search or "").strip().lower(),
+        search_field,
+        sort_col,
+        visible_bwv_fingerprint,
+    ])
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _prune_search_cache() -> None:
+    """Keep only fresh entries and a bounded number of recent searches per session."""
+    now = time.time()
+    cache = st.session_state["search_result_cache"]
+    fresh = {
+        key: value for key, value in cache.items()
+        if now - value.get("saved_at", 0) < SEARCH_CACHE_TTL_SECONDS
+    }
+    if len(fresh) > SEARCH_CACHE_MAX_ENTRIES:
+        newest = sorted(
+            fresh.items(), key=lambda item: item[1].get("saved_at", 0), reverse=True
+        )[:SEARCH_CACHE_MAX_ENTRIES]
+        fresh = dict(newest)
+    st.session_state["search_result_cache"] = fresh
+
+
+def _cached_catalog_search(
+    data: pd.DataFrame,
+    search: str,
+    search_field: str,
+    sort_col: str,
+    search_fn,
+) -> tuple[pd.DataFrame, bool]:
+    """Cache ordered BWV IDs for 30 minutes, not the data frame or private tracker data."""
+    _prune_search_cache()
+    key = _search_cache_key(data, search, search_field, sort_col)
+    cache = st.session_state["search_result_cache"]
+    cached = cache.get(key)
+    if cached:
+        ordered_ids = cached.get("bwv_ids", [])
+        by_bwv = data.drop_duplicates(subset="bwv").set_index("bwv", drop=False)
+        valid_ids = [bwv for bwv in ordered_ids if bwv in by_bwv.index]
+        return by_bwv.loc[valid_ids].reset_index(drop=True), True
+
+    result = search_fn(data, search, search_field, sort_col)
+    cache[key] = {"saved_at": time.time(), "bwv_ids": result["bwv"].tolist()}
+    _prune_search_cache()
+    return result, False
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -395,54 +614,127 @@ def drill_table(
 # APPLE MUSIC / ITUNES PREVIEW HELPER
 # ─────────────────────────────────────────────────────────────────────────────
 
-@st.cache_data(ttl=86400, show_spinner=False)  # cache for 24 hours
-def _itunes_preview(bwv: str, title: str) -> dict:
-    """Search iTunes API for a Bach BWV preview. Returns dict with preview info."""
+PREVIEW_MATCHER_VERSION = "strict-bwv-v2"
+
+
+def _normalise_bwv_id(value: str) -> str:
+    """Return a canonical BWV ID: e.g. 'BWV. 18a' -> '18A'."""
+    text = str(value or "").upper().strip()
+    text = re.sub(r"^BWV\.?\s*", "", text)
+    match = re.search(r"(\d+)\s*([A-Z]?)", text)
+    return f"{match.group(1)}{match.group(2)}" if match else ""
+
+
+def _bwv_ids_in_text(value: str) -> set[str]:
+    """Extract BWV identifiers that Apple explicitly prints in metadata."""
+    return {
+        f"{number}{suffix}"
+        for number, suffix in re.findall(r"\bBWV\.?\s*(\d+)\s*([A-Z]?)\b", str(value or "").upper())
+    }
+
+
+def _track_metadata_text(track: dict) -> str:
+    return " | ".join(
+        str(track.get(field, ""))
+        for field in ("trackName", "collectionName", "artistName", "composer")
+    )
+
+
+def _best_exact_bwv_candidate(tracks: list[dict], bwv: str) -> dict | None:
+    """Return the highest-ranked candidate that explicitly identifies the selected BWV.
+
+    This intentionally rejects tracks for a different BWV even when Apple ranks them
+    first. A supplied preview must be demonstrably for the work the user selected.
+    """
+    expected = _normalise_bwv_id(bwv)
+    ranked: list[tuple[int, dict]] = []
+    for track in tracks:
+        if not track.get("previewUrl"):
+            continue
+        metadata = _track_metadata_text(track)
+        if "BACH" not in metadata.upper():
+            continue
+
+        track_ids = _bwv_ids_in_text(track.get("trackName", ""))
+        collection_ids = _bwv_ids_in_text(track.get("collectionName", ""))
+        composer_ids = _bwv_ids_in_text(track.get("composer", ""))
+        all_ids = track_ids | collection_ids | composer_ids
+        if expected not in all_ids:
+            continue
+
+        # An exact BWV in the track title is more reliable than one listed only in
+        # album metadata; then use artist/title completeness as deterministic ties.
+        score = 1000
+        if expected in track_ids:
+            score += 300
+        if expected in collection_ids:
+            score += 100
+        if track.get("artistName"):
+            score += 10
+        if track.get("trackName"):
+            score += 5
+        ranked.append((score, track))
+
+    return max(ranked, key=lambda item: item[0])[1] if ranked else None
+
+
+@st.cache_data(ttl=86400, show_spinner=False)  # cache successful/empty lookup for 24 hours
+def _itunes_preview(bwv: str, title: str, matcher_version: str = PREVIEW_MATCHER_VERSION) -> dict:
+    """Find an Apple preview only when Apple metadata explicitly matches this BWV."""
+    canonical_bwv = _normalise_bwv_id(bwv)
+    if not canonical_bwv:
+        return {"found": False, "reason": "Invalid BWV identifier"}
+
     queries = [
-        f"Bach BWV {bwv}",
+        f"Bach BWV {canonical_bwv}",
+        f"J. S. Bach BWV {canonical_bwv}",
         f"Johann Sebastian Bach {title}",
-        f"Bach {title}",
     ]
+    candidates: list[dict] = []
+    seen_ids: set[str] = set()
     try:
-        for q in queries:
-            resp = requests.get(
+        for query in queries:
+            response = requests.get(
                 "https://itunes.apple.com/search",
-                params={"term": q, "media": "music", "entity": "song",
-                        "limit": 5, "country": "US"},
+                params={"term": query, "media": "music", "entity": "song",
+                        "limit": 15, "country": "US"},
                 timeout=8,
             )
-            if resp.status_code != 200:
+            if response.status_code != 200:
                 continue
-            tracks = resp.json().get("results", [])
-            for t in tracks:
-                name_pool = (
-                    t.get("artistName", "") +
-                    t.get("collectionName", "") +
-                    t.get("trackName", "")
-                ).lower()
-                if t.get("previewUrl") and "bach" in name_pool:
-                    art = t.get("artworkUrl100", "").replace("100x100bb", "300x300bb")
-                    return {
-                        "found": True,
-                        "trackName": t.get("trackName", ""),
-                        "artistName": t.get("artistName", ""),
-                        "collectionName": t.get("collectionName", ""),
-                        "artworkUrl": art,
-                        "previewUrl": t.get("previewUrl", ""),
-                        "trackViewUrl": t.get("trackViewUrl", ""),
-                    }
-    except Exception:
-        pass
-    return {"found": False}
+            for track in response.json().get("results", []):
+                identity = str(track.get("trackId") or track.get("trackViewUrl") or track.get("previewUrl") or "")
+                if identity and identity not in seen_ids:
+                    seen_ids.add(identity)
+                    candidates.append(track)
+
+        match = _best_exact_bwv_candidate(candidates, canonical_bwv)
+        if match:
+            artwork = match.get("artworkUrl100", "").replace("100x100bb", "300x300bb")
+            return {
+                "found": True,
+                "match_quality": "Exact BWV match",
+                "matched_bwv": canonical_bwv,
+                "trackName": match.get("trackName", ""),
+                "artistName": match.get("artistName", ""),
+                "collectionName": match.get("collectionName", ""),
+                "artworkUrl": artwork,
+                "previewUrl": match.get("previewUrl", ""),
+                "trackViewUrl": match.get("trackViewUrl", ""),
+            }
+    except requests.RequestException:
+        return {"found": False, "reason": "Apple Music is temporarily unavailable"}
+
+    return {"found": False, "reason": f"No exact BWV {canonical_bwv} preview found"}
 
 
 def _render_apple_preview(bwv: str, title: str):
-    """Fetch and render the Apple Music preview selected by the user."""
+    """Fetch and render an Apple preview that has passed exact BWV validation."""
     with st.spinner("Searching Apple Music…"):
         info = _itunes_preview(bwv, title)
 
     if not info["found"]:
-        st.caption("🚫 No preview found on Apple Music for this work.")
+        st.caption(f"🚫 {info.get('reason', 'No preview found on Apple Music for this work.')}")
         return
 
     col_art, col_info = st.columns([1, 3])
@@ -451,6 +743,7 @@ def _render_apple_preview(bwv: str, title: str):
             st.image(info["artworkUrl"], width=110)
     with col_info:
         st.markdown(f"**{info['trackName']}**")
+        st.caption(f"✅ {info['match_quality']} · BWV {info['matched_bwv']}")
         st.caption(f"🎤 {info['artistName']}")
         st.caption(f"💿 {info['collectionName']}")
         if info.get("trackViewUrl"):
@@ -467,69 +760,97 @@ def _render_apple_preview(bwv: str, title: str):
 # TAB 1 — BWV SEARCH & RECORD DETAIL
 # ─────────────────────────────────────────────────────────────────────────────
 
-def tab_search(df: pd.DataFrame):
-    st.markdown("## 🔍 BWV Search & Record Detail")
-    st.markdown(
-        "Search by BWV number, title, instrument, city, key, or any keyword. "
-        "Click a row to open the full record card."
-    )
-
-    sc1, sc2, sc3 = st.columns([3, 1, 1])
-    search = sc1.text_input("Search (BWV number, title, instrument, city, key…)", "")
-    search_field = sc2.selectbox("Search in", ["All fields", "BWV", "Title", "Genre",
-                                               "City", "Instrument", "Key"])
-    sort_col = sc3.selectbox("Sort by", ["BWV", "Title", "Year", "Duration", "City", "Genre"])
-
+def _run_catalog_search(
+    data: pd.DataFrame,
+    search: str,
+    search_field: str,
+    sort_col: str,
+) -> pd.DataFrame:
+    """Filter and order a catalog subset using BWV-aware normalised search text."""
     sort_map = {"BWV": "bwv_num", "Title": "title", "Year": "year",
                 "Duration": "duration_min", "City": "city", "Genre": "genre"}
-
-    result = df.copy()
+    result = data.copy()
     if search:
-        import re as _re
-        s_raw  = search.strip().lower()
-        # Normalise "bwv 899", "bwv899", "BWV899" → bare number for BWV matching
-        s_bwv  = _re.sub(r'^bwv\s*', '', s_raw).strip()  # strip leading 'bwv' + spaces
-        # Also build a plain string for full-text matching
-        s      = s_raw
-        if search_field == "All fields":
+        s_raw = str(search).strip().lower()
+        # "BWV 899", "bwv899", and "BWV. 899" all search as the canonical 899.
+        s_bwv = re.sub(r"^bwv\.?\s*", "", s_raw).strip()
+        escaped_raw, escaped_bwv = re.escape(s_raw), re.escape(s_bwv)
+        # A numeric or explicit BWV query is a precise catalog lookup, not a
+        # substring query: BWV 18 must not also return 118, 180, or 181.
+        bwv_intent = re.fullmatch(r"(?:bwv\.?\s*)?\d+\s*[a-z]?", s_raw)
+        if bwv_intent and search_field in {"All fields", "BWV"}:
+            canonical_bwv = _normalise_bwv_id(s_raw)
+            mask = result["bwv"].astype(str).str.upper().eq(canonical_bwv)
+        elif search_field == "All fields":
             mask = (
-                result["bwv"].astype(str).str.lower().str.contains(_re.escape(s_bwv), na=False) |
-                result["bwv"].astype(str).str.lower().str.contains(_re.escape(s), na=False) |
-                result["title"].astype(str).str.lower().str.contains(_re.escape(s), na=False) |
-                result["genre"].astype(str).str.lower().str.contains(_re.escape(s), na=False) |
-                result["city"].astype(str).str.lower().str.contains(_re.escape(s), na=False) |
-                result["instrument_str"].astype(str).str.lower().str.contains(_re.escape(s), na=False) |
-                result["key_display"].astype(str).str.lower().str.contains(_re.escape(s), na=False)
+                result["bwv"].astype(str).str.lower().str.contains(escaped_bwv, na=False) |
+                result["bwv"].astype(str).str.lower().str.contains(escaped_raw, na=False) |
+                result["title"].astype(str).str.lower().str.contains(escaped_raw, na=False) |
+                result["genre"].astype(str).str.lower().str.contains(escaped_raw, na=False) |
+                result["city"].astype(str).str.lower().str.contains(escaped_raw, na=False) |
+                result["instrument_str"].astype(str).str.lower().str.contains(escaped_raw, na=False) |
+                result["key_display"].astype(str).str.lower().str.contains(escaped_raw, na=False)
             )
         elif search_field == "BWV":
-            # Match on the stripped number so "bwv 899", "bwv899", "899" all work
-            mask = result["bwv"].astype(str).str.lower().str.contains(_re.escape(s_bwv), na=False)
+            mask = result["bwv"].astype(str).str.lower().str.contains(escaped_bwv, na=False)
         elif search_field == "Title":
-            mask = result["title"].astype(str).str.lower().str.contains(_re.escape(s), na=False)
+            mask = result["title"].astype(str).str.lower().str.contains(escaped_raw, na=False)
         elif search_field == "Genre":
-            mask = result["genre"].astype(str).str.lower().str.contains(_re.escape(s), na=False)
+            mask = result["genre"].astype(str).str.lower().str.contains(escaped_raw, na=False)
         elif search_field == "City":
-            mask = result["city"].astype(str).str.lower().str.contains(_re.escape(s), na=False)
+            mask = result["city"].astype(str).str.lower().str.contains(escaped_raw, na=False)
         elif search_field == "Instrument":
-            mask = result["instrument_str"].astype(str).str.lower().str.contains(_re.escape(s), na=False)
+            mask = result["instrument_str"].astype(str).str.lower().str.contains(escaped_raw, na=False)
         elif search_field == "Key":
-            mask = result["key_display"].astype(str).str.lower().str.contains(_re.escape(s), na=False)
+            mask = result["key_display"].astype(str).str.lower().str.contains(escaped_raw, na=False)
         else:
-            mask = pd.Series([True] * len(result), index=result.index)
+            mask = pd.Series(True, index=result.index)
         result = result[mask]
+    return result.sort_values(sort_map[sort_col], na_position="last")
 
-    result = result.sort_values(sort_map[sort_col], na_position="last")
 
+def tab_search(df: pd.DataFrame):
+    st.markdown("## 🔍 BWV Search & Record Detail")
+    st.caption("Search by BWV number, title, instrument, city, key, or any keyword.")
+
+    # A submitted form avoids a costly rerun on every keystroke and is easier to use
+    # on mobile: enter a query, then apply it once.
+    with st.form("catalog_search_form", border=False):
+        search = st.text_input(
+            "Search the catalog",
+            placeholder="e.g. BWV 899, Goldberg, violin, Leipzig…",
+            key="catalog_search_query",
+        )
+        sc1, sc2 = st.columns(2)
+        with sc1:
+            search_field = st.selectbox(
+                "Search in",
+                ["All fields", "BWV", "Title", "Genre", "City", "Instrument", "Key"],
+                key="catalog_search_field",
+            )
+        with sc2:
+            sort_col = st.selectbox(
+                "Sort by", ["BWV", "Title", "Year", "Duration", "City", "Genre"],
+                key="catalog_search_sort",
+            )
+        st.form_submit_button("🔎 Search catalog", type="primary", use_container_width=True)
+
+    result, cache_hit = _cached_catalog_search(
+        df, search, search_field, sort_col, _run_catalog_search
+    )
     st.markdown(f"**{len(result)} works found**")
+    if cache_hit:
+        st.caption("⚡ Reused this session’s saved search result.")
 
-    # ── Stats row
-    k1, k2, k3, k4, k5 = st.columns(5)
-    k1.metric("Works", len(result))
-    k2.metric("Genres", result["genre"].nunique())
-    k3.metric("Cities", result["city"].nunique())
-    k4.metric("Keys", result["key_display"].nunique())
-    total_h = round(result["duration_min"].sum() / 60, 1) if result["duration_min"].notna().any() else 0
-    k5.metric("Total Duration", f"{total_h}h")
+    # Keep the summary available without making small screens scroll past five KPIs.
+    with st.expander("Result summary", expanded=False):
+        k1, k2, k3, k4, k5 = st.columns(5)
+        k1.metric("Works", len(result))
+        k2.metric("Genres", result["genre"].nunique())
+        k3.metric("Cities", result["city"].nunique())
+        k4.metric("Keys", result["key_display"].nunique())
+        total_h = round(result["duration_min"].sum() / 60, 1) if result["duration_min"].notna().any() else 0
+        k5.metric("Total Duration", f"{total_h}h")
 
     # ── Results table
     tracker = st.session_state["tracker"]
@@ -550,15 +871,32 @@ def tab_search(df: pd.DataFrame):
     }
     show = disp[show_cols].rename(columns=rename)
 
-    st.dataframe(
-        show, use_container_width=True, height=360, hide_index=True,
-        column_config={
-            "BWV":      st.column_config.TextColumn("BWV", width="small"),
-            "🎧":       st.column_config.TextColumn("🎧", width="small"),
-            "⭐":       st.column_config.TextColumn("⭐", width="small"),
-            "Dur(min)": st.column_config.NumberColumn("Dur(min)", format="%.1f"),
-        },
+    results_view = st.selectbox(
+        "Results display",
+        ["Compact list", "Full analytical table"],
+        help="Compact list is optimised for phones; the full table retains every field.",
+        key="catalog_results_view",
     )
+    if results_view == "Compact list":
+        compact = show[["🎧", "BWV", "Title", "Date", "City"]]
+        st.dataframe(
+            compact, use_container_width=True, height=320, hide_index=True,
+            column_config={
+                "BWV": st.column_config.TextColumn("BWV", width="small"),
+                "🎧": st.column_config.TextColumn("🎧", width="small"),
+                "Title": st.column_config.TextColumn("Title", width="medium"),
+            },
+        )
+    else:
+        st.dataframe(
+            show, use_container_width=True, height=360, hide_index=True,
+            column_config={
+                "BWV":      st.column_config.TextColumn("BWV", width="small"),
+                "🎧":       st.column_config.TextColumn("🎧", width="small"),
+                "⭐":       st.column_config.TextColumn("⭐", width="small"),
+                "Dur(min)": st.column_config.NumberColumn("Dur(min)", format="%.1f"),
+            },
+        )
 
     csv = dataframe_to_csv(show)
     st.download_button("📥 Download results as CSV", csv, "bwv_search.csv", "text/csv",
@@ -608,38 +946,38 @@ def _render_record_card(row, tracker):
     # Header
     st.markdown(f"## BWV {bwv} — {row['title']}")
 
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        st.markdown("**Composition Details**")
+    # Collapsible sections reduce vertical density on small phones while retaining
+    # all record fields. The principal composition facts remain open by default.
+    with st.expander("Composition details", expanded=True):
         st.markdown(f"- **Genre:** {row.get('genre','—')}")
         st.markdown(f"- **Key:** {row.get('key_display','—')}")
         st.markdown(f"- **Mode:** {row.get('mode','—')}")
         st.markdown(f"- **Date:** {row.get('date_composed','—')}")
         st.markdown(f"- **City:** {row.get('city','—')}")
-        dur = row.get("duration_min")
-        st.markdown(f"- **Duration:** {dur} min" if dur else "- **Duration:** —")
+        duration = row.get("duration_min")
+        st.markdown(f"- **Duration:** {duration} min" if duration else "- **Duration:** —")
 
-    with c2:
-        st.markdown("**Instrumentation**")
-        insts = row.get("instruments", [])
-        if insts:
-            for i in insts:
-                st.markdown(f"- {i}")
+    with st.expander("Instrumentation", expanded=True):
+        instruments = row.get("instruments", [])
+        if instruments:
+            for instrument in instruments:
+                st.markdown(f"- {instrument}")
         else:
             st.markdown("— unknown —")
 
-    with c3:
-        st.markdown("**Catalog Navigation**")
-        prev_bwv   = row.get("preceding_bwv")
+    with st.expander("Catalog navigation", expanded=False):
+        prev_bwv = row.get("preceding_bwv")
         prev_title = row.get("preceding_title", "")
-        next_bwv   = row.get("following_bwv")
+        next_bwv = row.get("following_bwv")
         next_title = row.get("following_title", "")
-        if prev_bwv:
+        if prev_bwv and str(prev_bwv).lower() != "nan":
             st.markdown(f"⬅️ **BWV {prev_bwv}**")
             st.caption(prev_title)
-        if next_bwv:
+        if next_bwv and str(next_bwv).lower() != "nan":
             st.markdown(f"➡️ **BWV {next_bwv}**")
             st.caption(next_title)
+        if (not prev_bwv or str(prev_bwv).lower() == "nan") and (not next_bwv or str(next_bwv).lower() == "nan"):
+            st.caption("No adjacent catalog record is available.")
 
     if row.get("notes"):
         st.info(f"📝 {row['notes']}")
@@ -649,26 +987,26 @@ def _render_record_card(row, tracker):
     st.markdown("**🎵 Apple Music Preview**")
     _render_apple_preview(str(bwv), str(row.get("title", "")))
 
-    # Listening tracker inline
-    st.markdown("---")
-    st.markdown("**🎧 Your Listening Record**")
-    tc1, tc2, tc3 = st.columns([1, 2, 3])
-    new_listened = tc1.checkbox("Listened", value=is_listened, key=f"lis_{bwv}")
-    new_rating   = tc2.select_slider(
-        "Rating", [0,1,2,3,4,5], value=rating, key=f"rat_{bwv}",
-        format_func=lambda x: "⭐"*x if x else "—"
-    )
-    new_notes = tc3.text_input("Notes", value=notes_saved, key=f"not_{bwv}",
-                               placeholder="e.g. Heard at Carnegie Hall…")
-    if st.button("💾 Save record", key=f"sav_{bwv}"):
-        if bwv not in tracker:
-            tracker[bwv] = {}
-        tracker[bwv]["listened"] = new_listened
-        tracker[bwv]["rating"]   = new_rating
-        tracker[bwv]["notes"]    = new_notes
-        save_tracker(tracker)
-        st.session_state["tracker"] = tracker
-        st.success("Saved!")
+    # Listening fields remain grouped together in a compact phone-friendly section.
+    with st.expander("🎧 Your Listening Record", expanded=True):
+        new_listened = st.checkbox("Listened", value=is_listened, key=f"lis_{bwv}")
+        new_rating = st.select_slider(
+            "Rating", [0, 1, 2, 3, 4, 5], value=rating, key=f"rat_{bwv}",
+            format_func=lambda x: "⭐" * x if x else "—"
+        )
+        new_notes = st.text_input(
+            "Notes", value=notes_saved, key=f"not_{bwv}",
+            placeholder="e.g. Heard at Carnegie Hall…"
+        )
+        if st.button("💾 Save record", key=f"sav_{bwv}", use_container_width=True):
+            if bwv not in tracker:
+                tracker[bwv] = {}
+            tracker[bwv]["listened"] = new_listened
+            tracker[bwv]["rating"] = new_rating
+            tracker[bwv]["notes"] = new_notes
+            save_tracker(tracker)
+            st.session_state["tracker"] = tracker
+            st.success("Saved!")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1585,6 +1923,7 @@ def tab_tracker(df: pd.DataFrame):
 # ─────────────────────────────────────────────────────────────────────────────
 
 def main():
+    inject_mobile_styles()
     init_state()
 
     df = load_data()
@@ -1602,34 +1941,42 @@ def main():
             "Clear in the sidebar to restore the full catalog."
         )
 
-    # Global KPI strip
-    k1, k2, k3, k4, k5, k6 = st.columns(6)
-    k1.metric("Works", len(filtered_df))
-    dated = filtered_df.dropna(subset=["year"])
-    yr_range = (f"{int(dated['year'].min())}–{int(dated['year'].max())}"
-                if not dated.empty else "—")
-    k2.metric("Year Range", yr_range)
-    k3.metric("Genres", filtered_df["genre"].nunique())
-    k4.metric("Keys", filtered_df["key_display"].nunique())
-    k5.metric("Cities", filtered_df["city"].nunique())
-    total_h = round(filtered_df["duration_min"].sum() / 60, 1) \
-        if filtered_df["duration_min"].notna().any() else 0
-    k6.metric("Duration", f"{total_h}h")
+    # Keep broad catalog KPIs available, without consuming the first phone screen.
+    with st.expander("Catalog summary", expanded=False):
+        k1, k2, k3, k4, k5, k6 = st.columns(6)
+        k1.metric("Works", len(filtered_df))
+        dated = filtered_df.dropna(subset=["year"])
+        yr_range = (f"{int(dated['year'].min())}–{int(dated['year'].max())}"
+                    if not dated.empty else "—")
+        k2.metric("Year Range", yr_range)
+        k3.metric("Genres", filtered_df["genre"].nunique())
+        k4.metric("Keys", filtered_df["key_display"].nunique())
+        k5.metric("Cities", filtered_df["city"].nunique())
+        total_h = round(filtered_df["duration_min"].sum() / 60, 1) \
+            if filtered_df["duration_min"].notna().any() else 0
+        k6.metric("Duration", f"{total_h}h")
 
     st.markdown("---")
 
-    # Streamlit renders every st.tabs block on each rerun. A single-choice
-    # navigator keeps the same sections while building only the active view.
-    section = st.radio(
+    # A single compact navigator is more robust than a horizontal tab strip on
+    # iPhone Safari, while still keeping desktop navigation immediate and clear.
+    sections = [
+        "🔍 Search & Detail",
+        "📊 Interactive Charts",
+        "🔀 Pivot Table",
+        "📑 Cross Report",
+        "🎧 Listening Tracker",
+    ]
+    section_aliases = {
+        "search": sections[0], "charts": sections[1], "pivot": sections[2],
+        "cross": sections[3], "tracker": sections[4],
+    }
+    requested_section = section_aliases.get(str(st.query_params.get("section", "")).lower())
+    initial_section = sections.index(requested_section) if requested_section in sections else 0
+    section = st.selectbox(
         "Explore the catalog",
-        [
-            "🔍 Search & Detail",
-            "📊 Interactive Charts",
-            "🔀 Pivot Table",
-            "📑 Cross Report",
-            "🎧 Listening Tracker",
-        ],
-        horizontal=True,
+        sections,
+        index=initial_section,
         label_visibility="collapsed",
         key="active_section",
     )
