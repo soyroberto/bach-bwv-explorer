@@ -43,3 +43,11 @@ At 430 × 932 CSS pixels, the Search & Detail view retains a 390 px main content
 ## Final mobile navigation outcome
 
 The horizontal radio-tab strip was replaced with a compact full-width section selector. This eliminates the Safari focus-driven horizontal shift that appeared when opening later sections. Direct test links such as `?section=tracker`, `?section=charts`, `?section=pivot`, and `?section=cross` now open the corresponding analytical view directly and also provide reliable beta-test URLs.
+
+## Option 2 mobile search update
+
+The revised Search & Detail interface was rendered at 390 × 844 CSS pixels after the mobile UI package was applied. The main content begins at x=40 px and is 350 px wide, preserving a safe gutter for the collapsed filter control. All measured page and container widths equal the 390 px viewport, with no horizontal overflow or focus-induced sideways shift. The initial mobile view now presents a collapsed catalog summary, a single clear search field, compact Search in / Sort by controls, one Search catalog action, a compact result-list mode, and grouped record-detail sections.
+
+## Exact BWV and Apple preview verification
+
+After the cache-version invalidation and source reload, the rendered Search & Detail interface was tested with `BWV 18` in All fields mode. It returned exactly one work—BWV 18, Gleichwie der Regen und Schnee vom Himmel fällt—rather than the earlier 22 substring matches such as BWV 118 and BWV 180. The preview card showed the exact labeled recording `Gleichwie der Regen und Schnee vom Himmel fällt, BWV 18: Sinfonia` and displayed the badge `Exact BWV match · BWV 18`; it no longer displayed the unrelated Goldberg Variations, BWV 988.
